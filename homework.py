@@ -1,18 +1,19 @@
-from dotenv import load_dotenv
 import logging
 import os
 import random
-import requests
 import sys
 import time
 
+import requests
 import vk_api
+from dotenv import load_dotenv
 
-from exceptions import (APIRequestError,
-                        APIResponseKeysError,
-                        TokensAbsenceError,
-                        UnknownStatusError
-                        )
+from exceptions import (
+    APIRequestError,
+    APIResponseKeysError,
+    TokensAbsenceError,
+    UnknownStatusError,
+)
 
 load_dotenv()
 
