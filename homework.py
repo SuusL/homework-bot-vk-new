@@ -3,6 +3,7 @@ import os
 import random
 import sys
 import time
+from http import HTTPStatus
 
 import requests
 import vk_api
@@ -10,7 +11,6 @@ from dotenv import load_dotenv
 
 from exceptions import (
     APIRequestError,
-    APIResponseKeysError,
     TokensAbsenceError,
     UnknownStatusError,
 )
@@ -38,10 +38,11 @@ def check_tokens():
     names = ('PRACTICUM_TOKEN', 'VK_TOKEN', 'VK_USER_ID')
     missing = [name for name in names if not globals()[name]]
     if missing:
-        message = f'Отсутствуют переменные окружения: {", ".join(missing)}'
+        message = f'Отсутствуют переменные окружения: {", ".join(missing)}.'
         logging.critical(message)
-        raise TokensAbsenceError('Необходимо обновить переменные в .env')
+        return False
     logging.debug('Все переменные окружения найдены.')
+    return True
 
 
 def send_message(vk, message):
@@ -53,15 +54,17 @@ def send_message(vk, message):
             random_id=random.randint(0, 100000)
         )
     except Exception as error:
-        logging.error(f'Не удалось отправить сообщение: {error}')
+        logging.error(f'Не удалось отправить сообщение: {error}.')
         return False
-    logging.debug(f'Сообщение отправлено: {message}')
+    logging.debug(f'Отправлено сообщение: "{message}".')
     return True
 
 
 def get_api_answer(timestamp):
     """Получает ответ от API Практикум.Домашка."""
     try:
+        logging.debug(f'Отправка запроса к {ENDPOINT} с параметрами: '
+                      f'from_date={timestamp}.')
         response = requests.get(
             ENDPOINT,
             headers=HEADERS,
@@ -69,41 +72,49 @@ def get_api_answer(timestamp):
             timeout=30,
         )
     except requests.RequestException as error:
-        raise APIRequestError(f'API недоступен: {error}')
-    if response.status_code != 200:
-        raise APIRequestError(f'API вернул код {response.status_code}')
-    logging.debug('Ответ от API успешно получен.')
+        raise ConnectionError(
+            f'API ({ENDPOINT}) недоступен, from_date={timestamp}. '
+            f'Ошибка: {error}.'
+        )
+    if response.status_code != HTTPStatus.OK:
+        raise APIRequestError(
+            f'API ({ENDPOINT}) вернул код {response.status_code}, '
+            f'from_date={timestamp}.')
+    logging.debug('Ответ от API Практикум.Домашка успешно получен.')
     return response.json()
 
 
 def check_response(response):
-    """Проверяет ключи homeworks и current_date в ответе API."""
+    """Проверяет ключи homeworks в ответе API."""
+    logging.debug('Начало проверки ответа API.')
     if not isinstance(response, dict):
-        raise TypeError('Ответ API не является словарём')
-    keys = ('homeworks', 'current_date')
-    missing = [key for key in keys if key not in response]
-    if missing:
-        raise APIResponseKeysError(
-            f'Отсутствуют требуемые ключи в ответе API: {", ".join(missing)}'
+        raise TypeError(f'Тип данных ответа API неверный: {type(response)}. '
+                        f'Ожидался dict.')
+    if 'homeworks' not in response:
+        raise KeyError(
+            'В ответе API отсутствует ключ homeworks.'
         )
     if not isinstance(response['homeworks'], list):
-        raise TypeError('homeworks не является списком')
-    logging.debug('Ключи в ответе API найдены.')
+        raise TypeError(f'Тип данных ключа homeworks: '
+                        f'{type(response["homeworks"])}. Ожидался list.'
+                        )
+    logging.debug('Проверка ответа API успешно завершена.')
 
 
 def parse_status(homework):
     """Получает текущий статус проверки проекта."""
+    logging.debug('Начало получения статуса проверки проекта.')
     missing = [
         key for key in ('homework_name', 'status') if key not in homework
     ]
     if missing:
-        raise APIResponseKeysError(
-            f'Отсутствуют требуемые ключи в ответе API: {", ".join(missing)}'
+        raise KeyError(
+            f'Отсутствуют требуемые ключи в ответе API: {", ".join(missing)}.'
         )
     status = homework['status']
     if status not in HOMEWORK_VERDICTS:
         raise UnknownStatusError(
-            f'Неожиданный статус проверки проекта: {status}'
+            f'Неожиданный статус проверки проекта: {status}.'
         )
     homework_name = homework['homework_name']
     verdict = HOMEWORK_VERDICTS[status]
@@ -113,7 +124,10 @@ def parse_status(homework):
 
 def main():
     """Основная логика работы бота."""
-    check_tokens()
+    if not check_tokens():
+        raise TokensAbsenceError(
+            'Отсутствуют обязательные переменные окружения!'
+        )
     vk_session = vk_api.VkApi(token=VK_TOKEN)
     vk = vk_session.get_api()
     timestamp = int(time.time()) - 2592000
@@ -125,11 +139,13 @@ def main():
             check_response(response)
             homeworks = response['homeworks']
             if not homeworks:
-                logging.debug('Новых статусов нет')
+                logging.debug('Новых статусов нет.')
             else:
+                logging.debug('Обнаружено обновления статуса проекта.')
                 message = parse_status(homeworks[0])
-                if message != last_message and send_message(vk, message):
+                if send_message(vk, message):
                     last_message = message
+            timestamp = response.get('current_date', timestamp)
         except Exception as error:
             message = f'Сбой в работе программы: {error}.'
             logging.error(message)
@@ -141,7 +157,8 @@ def main():
 
 if __name__ == '__main__':
     logging.basicConfig(
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        format=('%(asctime)s - %(levelname)s - '
+                '%(funcName)s:%(lineno)d - %(message)s'),
         level=logging.DEBUG,
         handlers=[
             logging.StreamHandler(sys.stdout),
