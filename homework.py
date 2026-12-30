@@ -38,11 +38,12 @@ def check_tokens():
     names = ('PRACTICUM_TOKEN', 'VK_TOKEN', 'VK_USER_ID')
     missing = [name for name in names if not globals()[name]]
     if missing:
-        message = f'Отсутствуют переменные окружения: {", ".join(missing)}.'
-        logging.critical(message)
-        return False
-    logging.debug('Все переменные окружения найдены.')
-    return True
+        logging.critical(
+            f'Отсутствуют переменные окружения: {", ".join(missing)}.'
+        )
+    else:
+        logging.debug('Все переменные окружения найдены.')
+    return not missing
 
 
 def send_message(vk, message):
@@ -89,13 +90,13 @@ def check_response(response):
     logging.debug('Начало проверки ответа API.')
     if not isinstance(response, dict):
         raise TypeError(f'Тип данных ответа API неверный: {type(response)}. '
-                        f'Ожидался dict.')
+                        'Ожидался dict.')
     if 'homeworks' not in response:
         raise KeyError(
             'В ответе API отсутствует ключ homeworks.'
         )
     if not isinstance(response['homeworks'], list):
-        raise TypeError(f'Тип данных ключа homeworks: '
+        raise TypeError('Тип данных ключа homeworks: '
                         f'{type(response["homeworks"])}. Ожидался list.'
                         )
     logging.debug('Проверка ответа API успешно завершена.')
@@ -130,7 +131,7 @@ def main():
         )
     vk_session = vk_api.VkApi(token=VK_TOKEN)
     vk = vk_session.get_api()
-    timestamp = int(time.time()) - 2592000
+    timestamp = int(time.time())
     last_message = ''
 
     while True:
@@ -141,11 +142,12 @@ def main():
             if not homeworks:
                 logging.debug('Новых статусов нет.')
             else:
-                logging.debug('Обнаружено обновления статуса проекта.')
+                logging.debug('Обнаружено обновление статуса проекта.')
                 message = parse_status(homeworks[0])
-                if send_message(vk, message):
-                    last_message = message
-            timestamp = response.get('current_date', timestamp)
+                if not send_message(vk, message):
+                    continue
+                last_message = message
+            timestamp = response.get('current_date', int(time.time()))
         except Exception as error:
             message = f'Сбой в работе программы: {error}.'
             logging.error(message)
